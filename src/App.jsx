@@ -11,6 +11,8 @@ const translations = {
     project: 'Project',
     addedAmounts: 'Added amounts',
     addAmount: 'Add amount',
+    amountDate: 'Amount date',
+    note: 'Note',
     edit: 'Edit',
     delete: 'Delete',
     fullAmountOriginal: 'Full amount (original)',
@@ -23,11 +25,15 @@ const translations = {
     address: 'Address',
     addSupplierBtn: 'Add partner',
     paidReceiptAmount: 'Paid receipt amount',
+    receiptDate: 'Receipt date',
     addReceiptBtn: 'Add receipt',
     latestReceipt: 'Latest receipt',
     noReceiptsYet: 'No receipts yet.',
     whatsapp: 'WhatsApp',
     receipts: 'Receipts',
+    previous: 'Previous',
+    next: 'Next',
+    page: 'Page',
     cancel: 'Cancel',
     save: 'Save',
     create: 'Create project',
@@ -36,6 +42,7 @@ const translations = {
     english: 'English',
     arabic: 'Arabic',
     logs: 'Logs',
+    saveChanges: 'Save changes',
   },
   ar: {
     mywallet: 'محفظتي',
@@ -47,6 +54,8 @@ const translations = {
     project: 'المشروع',
     addedAmounts: 'المبالغ المضافة',
     addAmount: 'إضافة مبلغ',
+    amountDate: 'تاريخ المبلغ',
+    note: 'ملاحظة',
     edit: 'تعديل',
     delete: 'حذف',
     fullAmountOriginal: 'المبلغ الكلي (أصلي)',
@@ -59,11 +68,15 @@ const translations = {
     address: 'العنوان',
     addSupplierBtn: 'إضافة شريك',
     paidReceiptAmount: 'مبلغ الإيصال المدفوع',
+    receiptDate: 'تاريخ الإيصال',
     addReceiptBtn: 'أضف إيصال',
     latestReceipt: 'أحدث إيصال',
     noReceiptsYet: 'لا توجد إيصالات بعد.',
     whatsapp: 'واتساب',
     receipts: 'الإيصالات',
+    previous: 'السابق',
+    next: 'التالي',
+    page: 'صفحة',
     cancel: 'إلغاء',
     save: 'حفظ',
     create: 'إنشاء مشروع',
@@ -72,6 +85,7 @@ const translations = {
     english: 'الإنجليزية',
     arabic: 'العربية',
     logs: 'السجلات',
+    saveChanges: 'حفظ التغييرات',
   },
 }
 
@@ -79,17 +93,37 @@ function useI18n() {
   const [lang, setLang] = useState('en')
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('mywallet.lang')
-      if (saved && (saved === 'en' || saved === 'ar')) setLang(saved)
-    } catch (e) {}
+    let cancelled = false
+    async function loadLang() {
+      try {
+        // Prefer persisted value from Electron main process when available
+        const remote = await window.mywallet?.getLang?.()
+        const saved = remote ?? (localStorage.getItem ? localStorage.getItem('mywallet.lang') : null)
+        if (cancelled) return
+        if (saved && (saved === 'en' || saved === 'ar')) setLang(saved)
+      } catch (e) {
+        try {
+          const saved = localStorage.getItem('mywallet.lang')
+          if (saved && (saved === 'en' || saved === 'ar')) setLang(saved)
+        } catch (e) {}
+      }
+    }
+    loadLang()
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   useEffect(() => {
     document.documentElement.lang = lang
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr'
     try {
-      localStorage.setItem('mywallet.lang', lang)
+      if (localStorage && localStorage.setItem) localStorage.setItem('mywallet.lang', lang)
+    } catch (e) {}
+
+    // Persist to electron main process when available
+    try {
+      if (window.mywallet?.setLang) window.mywallet.setLang(lang)
     } catch (e) {}
   }, [lang])
 
@@ -146,8 +180,22 @@ export default function App() {
 
   const [isAddAmountOpen, setIsAddAmountOpen] = useState(false)
   const [addAmountValue, setAddAmountValue] = useState('')
+  const [addAmountDate, setAddAmountDate] = useState(() => {
+    const today = new Date()
+    return today.toISOString().split('T')[0]
+  })
+  const [addAmountNote, setAddAmountNote] = useState('')
 
   const [isAddedAmountsOpen, setIsAddedAmountsOpen] = useState(false)
+
+  const [isEditAddedAmountOpen, setIsEditAddedAmountOpen] = useState(false)
+  const [editAddedAmountId, setEditAddedAmountId] = useState(null)
+  const [editAddedAmountValue, setEditAddedAmountValue] = useState('')
+  const [editAddedAmountDate, setEditAddedAmountDate] = useState(() => {
+    const today = new Date()
+    return today.toISOString().split('T')[0]
+  })
+  const [editAddedAmountNote, setEditAddedAmountNote] = useState('')
 
   const [isEditPartnerOpen, setIsEditPartnerOpen] = useState(false)
   const [editPartnerProjectId, setEditPartnerProjectId] = useState(null)
@@ -161,7 +209,42 @@ export default function App() {
     [projects, selectedProjectId]
   )
 
+  const selectedProjectAddedAmounts = useMemo(() => {
+    const items = (selectedProject?.addedAmounts || []).filter(Boolean)
+    items.sort((a, b) => {
+      const ta = new Date(a.createdAt || 0).getTime()
+      const tb = new Date(b.createdAt || 0).getTime()
+      return ta - tb
+    })
+    return items
+  }, [selectedProject?.addedAmounts])
+
   const [view, setView] = useState('details') // 'details' | 'settings'
+  const [settingsLang, setSettingsLang] = useState(lang)
+
+  useEffect(() => {
+    if (view === 'settings') setSettingsLang(lang)
+  }, [view, lang])
+
+  useEffect(() => {
+    function onWindowError(e) {
+      console.error('Uncaught error:', e)
+      setError(String(e?.message || e))
+    }
+
+    function onRejection(e) {
+      console.error('Unhandled rejection:', e)
+      const reason = e && e.reason ? e.reason : e
+      setError(String(reason?.message || reason))
+    }
+
+    window.addEventListener('error', onWindowError)
+    window.addEventListener('unhandledrejection', onRejection)
+    return () => {
+      window.removeEventListener('error', onWindowError)
+      window.removeEventListener('unhandledrejection', onRejection)
+    }
+  }, [])
 
   const filteredProjects = useMemo(() => {
     if (!projectSearchTerm.trim()) return projects
@@ -276,7 +359,7 @@ export default function App() {
     return true
   }
 
-  function addReceipt(projectId, supplierId, amount) {
+  function addReceipt(projectId, supplierId, amount, date, note) {
     const a = Number(amount)
     if (!Number.isFinite(a) || a <= 0) return setError('Receipt amount must be a positive number.')
 
@@ -298,12 +381,20 @@ export default function App() {
         const receipt = {
           id: newId(),
           amount: a,
-          createdAt: new Date().toISOString(),
+          createdAt: date ? new Date(date).toISOString() : new Date().toISOString(),
+          note: note ? String(note).trim() : '',
         }
+
+        const nextReceipts = [...(s.receipts || []), receipt]
+        nextReceipts.sort((x, y) => {
+          const tx = new Date(x.createdAt || 0).getTime()
+          const ty = new Date(y.createdAt || 0).getTime()
+          return tx - ty
+        })
         return {
           ...s,
           totalPaid: Number(s.totalPaid || 0) + a,
-          receipts: [receipt, ...(s.receipts || [])],
+          receipts: nextReceipts,
         }
       })
 
@@ -315,6 +406,109 @@ export default function App() {
     })
 
     persist(next)
+  }
+
+  function updateReceipt(projectId, supplierId, receiptId, { amount, date, note }) {
+    const nextAmount = Number(amount)
+    if (!Number.isFinite(nextAmount) || nextAmount <= 0) return setError('Receipt amount must be a positive number.')
+
+    const project = projects.find((p) => p.id === projectId)
+    if (!project) return false
+
+    const supplier = (project.suppliers || []).find((s) => s.id === supplierId)
+    if (!supplier) return false
+
+    const receipt = (supplier.receipts || []).find((r) => r.id === receiptId)
+    if (!receipt) return false
+
+    const prevAmount = Number(receipt.amount || 0)
+    const delta = nextAmount - prevAmount
+
+    const remaining = Number(project.remainingAmount)
+    if (Number.isFinite(remaining) && delta > remaining) {
+      return setError('Receipt amount cannot be more than the project remaining amount.')
+    }
+
+    setError('')
+
+    const nextProjects = projects.map((p) => {
+      if (p.id !== projectId) return p
+
+      const updatedSuppliers = (p.suppliers || []).map((s) => {
+        if (s.id !== supplierId) return s
+        const updatedReceipts = (s.receipts || []).map((r) => {
+          if (r.id !== receiptId) return r
+          return {
+            ...r,
+            amount: nextAmount,
+            createdAt: date ? new Date(date).toISOString() : r.createdAt,
+            note: note !== undefined ? String(note).trim() : r.note,
+          }
+        })
+
+        updatedReceipts.sort((a, b) => {
+          const ta = new Date(a.createdAt || 0).getTime()
+          const tb = new Date(b.createdAt || 0).getTime()
+          return ta - tb
+        })
+
+        return {
+          ...s,
+          totalPaid: Number(s.totalPaid || 0) + delta,
+          receipts: updatedReceipts,
+        }
+      })
+
+      return {
+        ...p,
+        remainingAmount: Number(p.remainingAmount || 0) - delta,
+        suppliers: updatedSuppliers,
+      }
+    })
+
+    persist(nextProjects)
+    return true
+  }
+
+  function deleteReceipt(projectId, supplierId, receiptId) {
+    if (!window.confirm('Delete this receipt? This cannot be undone.')) return false
+
+    const project = projects.find((p) => p.id === projectId)
+    if (!project) return false
+
+    const supplier = (project.suppliers || []).find((s) => s.id === supplierId)
+    if (!supplier) return false
+
+    const receipt = (supplier.receipts || []).find((r) => r.id === receiptId)
+    if (!receipt) return false
+
+    const amount = Number(receipt.amount || 0)
+    const refund = Number.isFinite(amount) ? amount : 0
+
+    setError('')
+
+    const nextProjects = projects.map((p) => {
+      if (p.id !== projectId) return p
+
+      const updatedSuppliers = (p.suppliers || []).map((s) => {
+        if (s.id !== supplierId) return s
+        const nextReceipts = (s.receipts || []).filter((r) => r.id !== receiptId)
+        return {
+          ...s,
+          totalPaid: Number(s.totalPaid || 0) - refund,
+          receipts: nextReceipts,
+        }
+      })
+
+      return {
+        ...p,
+        remainingAmount: Number(p.remainingAmount || 0) + refund,
+        suppliers: updatedSuppliers,
+      }
+    })
+
+    persist(nextProjects)
+    return true
   }
 
   function updateProject(projectId, { name, address }) {
@@ -334,7 +528,7 @@ export default function App() {
     return true
   }
 
-  function addProjectAmount(projectId, amount) {
+  function addProjectAmount(projectId, amount, date, note) {
     const a = Number(amount)
     if (!Number.isFinite(a) || a <= 0) {
       setError('Amount must be a positive number.')
@@ -346,17 +540,101 @@ export default function App() {
     const record = {
       id: newId(),
       amount: a,
-      createdAt: new Date().toISOString(),
+      createdAt: date ? new Date(date).toISOString() : new Date().toISOString(),
+      note: note ? String(note).trim() : '',
     }
 
     const next = projects.map((p) => {
       if (p.id !== projectId) return p
-      const addedAmounts = [record, ...((p.addedAmounts || []).filter(Boolean))]
+
+      const addedAmounts = [...((p.addedAmounts || []).filter(Boolean)), record]
+      addedAmounts.sort((x, y) => {
+        const tx = new Date(x.createdAt || 0).getTime()
+        const ty = new Date(y.createdAt || 0).getTime()
+        return tx - ty
+      })
       return {
         ...p,
         fullAmount: Number(p.fullAmount || 0) + a,
         remainingAmount: Number(p.remainingAmount || 0) + a,
         addedAmounts,
+      }
+    })
+
+    persist(next)
+    return true
+  }
+
+  function updateProjectAddedAmount(projectId, recordId, { amount, date, note }) {
+    const nextAmount = Number(amount)
+    if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
+      setError('Amount must be a positive number.')
+      return false
+    }
+
+    const project = projects.find((p) => p.id === projectId)
+    if (!project) return false
+
+    const record = (project.addedAmounts || []).find((a) => a.id === recordId)
+    if (!record) return false
+
+    const prevAmount = Number(record.amount || 0)
+    const delta = nextAmount - prevAmount
+
+    setError('')
+
+    const next = projects.map((p) => {
+      if (p.id !== projectId) return p
+
+      const updated = (p.addedAmounts || []).map((a) => {
+        if (a.id !== recordId) return a
+        return {
+          ...a,
+          amount: nextAmount,
+          createdAt: date ? new Date(date).toISOString() : a.createdAt,
+          note: note !== undefined ? String(note).trim() : a.note,
+        }
+      })
+
+      updated.sort((a, b) => {
+        const ta = new Date(a.createdAt || 0).getTime()
+        const tb = new Date(b.createdAt || 0).getTime()
+        return ta - tb
+      })
+
+      return {
+        ...p,
+        fullAmount: Number(p.fullAmount || 0) + delta,
+        remainingAmount: Number(p.remainingAmount || 0) + delta,
+        addedAmounts: updated,
+      }
+    })
+
+    persist(next)
+    return true
+  }
+
+  function deleteProjectAddedAmount(projectId, recordId) {
+    if (!window.confirm('Delete this amount? This cannot be undone.')) return false
+
+    const project = projects.find((p) => p.id === projectId)
+    if (!project) return false
+
+    const record = (project.addedAmounts || []).find((a) => a.id === recordId)
+    if (!record) return false
+
+    const amount = Number(record.amount || 0)
+    const value = Number.isFinite(amount) ? amount : 0
+
+    setError('')
+
+    const next = projects.map((p) => {
+      if (p.id !== projectId) return p
+      return {
+        ...p,
+        fullAmount: Number(p.fullAmount || 0) - value,
+        remainingAmount: Number(p.remainingAmount || 0) - value,
+        addedAmounts: (p.addedAmounts || []).filter((a) => a.id !== recordId),
       }
     })
 
@@ -403,15 +681,55 @@ export default function App() {
     if (!window.confirm('Delete this partner? This cannot be undone.')) return false
     const next = projects.map((p) => {
       if (p.id !== projectId) return p
-      return { ...p, suppliers: (p.suppliers || []).filter((s) => s.id !== supplierId) }
+
+      const suppliers = p.suppliers || []
+      const supplier = suppliers.find((s) => s.id === supplierId) || null
+      const refund = supplier ? Number(supplier.totalPaid || 0) : 0
+
+      return {
+        ...p,
+        remainingAmount: Number(p.remainingAmount || 0) + (Number.isFinite(refund) ? refund : 0),
+        suppliers: suppliers.filter((s) => s.id !== supplierId),
+      }
     })
     persist(next)
     return true
   }
 
   return (
-    <div className="app">
-      <Sidebar
+    <div className="window">
+      <div className="titlebar">
+        <div className="titlebarTitle">{t('mywallet')}</div>
+        <div className="titlebarControls">
+          <button
+            className="secondary"
+            onClick={() => {
+              try {
+                window.mywallet?.minimize?.()
+              } catch (e) {}
+            }}
+            aria-label="Minimize"
+            title="Minimize"
+          >
+            _
+          </button>
+          <button
+            className="secondary"
+            onClick={() => {
+              try {
+                window.mywallet?.close?.()
+              } catch (e) {}
+            }}
+            aria-label="Close"
+            title="Close"
+          >
+            X
+          </button>
+        </div>
+      </div>
+
+      <div className="app">
+        <Sidebar
         projects={filteredProjects}
         selectedProjectId={selectedProjectId}
         onSelectProject={setSelectedProjectId}
@@ -420,9 +738,10 @@ export default function App() {
         onSearchChange={setProjectSearchTerm}
         setView={setView}
         t={t}
-      />
+        />
 
-      <main className="main">
+        <main className="main">
+        <ErrorBoundary onError={(err) => setError(String(err))}>
         <div className="h1">{t('projectDetails')}</div>
 
         {error ? <div className="card error">{error}</div> : null}
@@ -437,11 +756,26 @@ export default function App() {
             <div className="col">
               <label>{t('language')}</label>
               <div className="row">
-                <button className={lang === 'en' ? '' : 'secondary'} onClick={() => setLang('en')}>
+                <button className={settingsLang === 'en' ? '' : 'secondary'} onClick={() => setSettingsLang('en')}>
                   {t('english')}
                 </button>
-                <button className={lang === 'ar' ? '' : 'secondary'} onClick={() => setLang('ar')}>
+                <button className={settingsLang === 'ar' ? '' : 'secondary'} onClick={() => setSettingsLang('ar')}>
                   {t('arabic')}
+                </button>
+                <button
+                  style={{ marginLeft: 8 }}
+                  onClick={() => {
+                    setLang(settingsLang)
+                    try {
+                      if (window.mywallet?.setLang) window.mywallet.setLang(settingsLang)
+                    } catch (e) {}
+                    try {
+                      if (localStorage && localStorage.setItem) localStorage.setItem('mywallet.lang', settingsLang)
+                    } catch (e) {}
+                    setView('details')
+                  }}
+                >
+                  {t('saveChanges')}
                 </button>
               </div>
             </div>
@@ -466,6 +800,8 @@ export default function App() {
                     onClick={() => {
                       setIsAddAmountOpen(true)
                       setAddAmountValue('')
+                      setAddAmountDate(new Date().toISOString().split('T')[0])
+                      setAddAmountNote('')
                     }}
                   >
                     {t('addAmount')}
@@ -519,16 +855,27 @@ export default function App() {
                   autoFocus
                 />
 
+                <label>{t('amountDate')}</label>
+                <input type="date" value={addAmountDate} onChange={(e) => setAddAmountDate(e.target.value)} />
+
+                <label>{t('note')}</label>
+                <input
+                  value={addAmountNote}
+                  onChange={(e) => setAddAmountNote(e.target.value)}
+                  placeholder="e.g. Initial payment"
+                />
+
                 <div className="row" style={{ justifyContent: 'flex-end' }}>
                   <button className="secondary" onClick={() => setIsAddAmountOpen(false)}>
                     {t('cancel')}
                   </button>
                   <button
                     onClick={() => {
-                      const ok = addProjectAmount(selectedProject.id, addAmountValue)
+                      const ok = addProjectAmount(selectedProject.id, addAmountValue, addAmountDate, addAmountNote)
                       if (!ok) return
                       setIsAddAmountOpen(false)
                       setAddAmountValue('')
+                      setAddAmountNote('')
                     }}
                   >
                     {t('addAmount')}
@@ -545,12 +892,12 @@ export default function App() {
               <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 10 }}>
                 <button
                   className="secondary"
-                  disabled={!(selectedProject.addedAmounts || []).length}
+                  disabled={!selectedProjectAddedAmounts.length}
                   onClick={() => {
-                    const items = (selectedProject.addedAmounts || []).map(
+                    const items = selectedProjectAddedAmounts.map(
                       (a) => `${formatShortDate(a.createdAt)} - ${money(a.amount)}`
                     )
-                    const total = (selectedProject.addedAmounts || []).reduce(
+                    const total = selectedProjectAddedAmounts.reduce(
                       (sum, a) => sum + Number(a.amount || 0),
                       0
                     )
@@ -564,18 +911,99 @@ export default function App() {
                 </button>
               </div>
 
-              {(selectedProject.addedAmounts || []).length === 0 ? (
+              {selectedProjectAddedAmounts.length === 0 ? (
                 <div className="muted">{t('noReceiptsYet')}</div>
               ) : (
-                <div className="list">
-                  {(selectedProject.addedAmounts || []).map((a) => (
-                    <div key={a.id} className="listItem" style={{ cursor: 'default' }}>
-                      <div style={{ fontWeight: 700 }}>{money(a.amount)}</div>
-                      <div className="muted">{t('addedAmounts')}: {formatShortDate(a.createdAt)}</div>
-                    </div>
-                  ))}
+                <div style={{ maxHeight: '60vh', overflow: 'auto' }}>
+                  <div className="list">
+                    {selectedProjectAddedAmounts.map((a) => (
+                      <div key={a.id} className="listItem" style={{ cursor: 'default' }}>
+                        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                          <div className="col" style={{ gap: 2 }}>
+                            <div style={{ fontWeight: 700 }}>{money(a.amount)}</div>
+                            <div className="muted">{t('amountDate')}: {formatShortDate(a.createdAt)}</div>
+                            {a.note ? <div className="muted">{a.note}</div> : null}
+                          </div>
+                          <div className="row" style={{ justifyContent: 'flex-end' }}>
+                            <button
+                              className="secondary"
+                              onClick={() => {
+                                setEditAddedAmountId(a.id)
+                                setEditAddedAmountValue(String(a.amount ?? ''))
+                                setEditAddedAmountNote(String(a.note ?? ''))
+                                try {
+                                  const d = a.createdAt ? new Date(a.createdAt) : new Date()
+                                  setEditAddedAmountDate(
+                                    Number.isNaN(d.getTime()) ? new Date().toISOString().split('T')[0] : d.toISOString().split('T')[0]
+                                  )
+                                } catch (e) {
+                                  setEditAddedAmountDate(new Date().toISOString().split('T')[0])
+                                }
+                                setIsEditAddedAmountOpen(true)
+                              }}
+                            >
+                              {t('edit')}
+                            </button>
+
+                            <button
+                              className="secondary"
+                              onClick={() => {
+                                if (!selectedProject) return
+                                deleteProjectAddedAmount(selectedProject.id, a.id)
+                              }}
+                            >
+                              {t('delete')}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
+            </Modal>
+
+            <Modal open={isEditAddedAmountOpen} title={t('edit')} onClose={() => setIsEditAddedAmountOpen(false)}>
+              <div className="col">
+                <label>{t('addAmount')}</label>
+                <input
+                  value={editAddedAmountValue}
+                  onChange={(e) => setEditAddedAmountValue(e.target.value)}
+                  placeholder="e.g. 5000"
+                  inputMode="decimal"
+                  autoFocus
+                />
+
+                <label>{t('amountDate')}</label>
+                <input type="date" value={editAddedAmountDate} onChange={(e) => setEditAddedAmountDate(e.target.value)} />
+
+                <label>{t('note')}</label>
+                <input
+                  value={editAddedAmountNote}
+                  onChange={(e) => setEditAddedAmountNote(e.target.value)}
+                  placeholder="e.g. Initial payment"
+                />
+
+                <div className="row" style={{ justifyContent: 'flex-end' }}>
+                  <button className="secondary" onClick={() => setIsEditAddedAmountOpen(false)}>
+                    {t('cancel')}
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (!selectedProject || !editAddedAmountId) return
+                      const ok = updateProjectAddedAmount(selectedProject.id, editAddedAmountId, {
+                        amount: editAddedAmountValue,
+                        date: editAddedAmountDate,
+                        note: editAddedAmountNote,
+                      })
+                      if (!ok) return
+                      setIsEditAddedAmountOpen(false)
+                    }}
+                  >
+                    {t('save')}
+                  </button>
+                </div>
+              </div>
             </Modal>
 
             <Modal open={isEditProjectOpen} title={t('edit')} onClose={() => setIsEditProjectOpen(false)}>
@@ -619,7 +1047,11 @@ export default function App() {
               project={selectedProject}
               suppliers={filteredSuppliers}
               onAddSupplier={(data) => addSupplier(selectedProject.id, data)}
-              onAddReceipt={(supplierId, amount) => addReceipt(selectedProject.id, supplierId, amount)}
+              onAddReceipt={(supplierId, amount, date, note) => addReceipt(selectedProject.id, supplierId, amount, date, note)}
+              onUpdateReceipt={(supplierId, receiptId, amount, date, note) =>
+                updateReceipt(selectedProject.id, supplierId, receiptId, { amount, date, note })
+              }
+              onDeleteReceipt={(supplierId, receiptId) => deleteReceipt(selectedProject.id, supplierId, receiptId)}
               onEditSupplier={(supplier) => {
                 setEditPartnerProjectId(selectedProject.id)
                 setEditPartnerId(supplier.id)
@@ -637,7 +1069,7 @@ export default function App() {
 
             <Modal
               open={isEditPartnerOpen}
-              title="Edit partner"
+              title={t('edit')}
               onClose={() => setIsEditPartnerOpen(false)}
             >
               <div className="col">
@@ -686,7 +1118,9 @@ export default function App() {
             </Modal>
           </>
         )}
-      </main>
+        </ErrorBoundary>
+        </main>
+      </div>
     </div>
   )
 }
@@ -785,7 +1219,7 @@ function Sidebar({ projects, selectedProjectId, onSelectProject, onCreateProject
   )
 }
 
-function Suppliers({ project, suppliers, onAddSupplier, onAddReceipt, onEditSupplier, onDeleteSupplier, searchTerm, onSearchChange, t, lang }) {
+function Suppliers({ project, suppliers, onAddSupplier, onAddReceipt, onUpdateReceipt, onDeleteReceipt, onEditSupplier, onDeleteSupplier, searchTerm, onSearchChange, t, lang }) {
   const [isAddSupplierOpen, setIsAddSupplierOpen] = useState(false)
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
@@ -859,7 +1293,9 @@ function Suppliers({ project, suppliers, onAddSupplier, onAddReceipt, onEditSupp
         <SupplierCard
           key={s.id}
           supplier={s}
-          onAddReceipt={(amount) => onAddReceipt(s.id, amount)}
+          onAddReceipt={(amount, date, note) => onAddReceipt(s.id, amount, date, note)}
+          onUpdateReceipt={(receiptId, amount, date, note) => onUpdateReceipt?.(s.id, receiptId, amount, date, note)}
+          onDeleteReceipt={(receiptId) => onDeleteReceipt?.(s.id, receiptId)}
           onEdit={() => onEditSupplier?.(s)}
           onDelete={() => onDeleteSupplier?.(s.id)}
           t={t}
@@ -870,16 +1306,45 @@ function Suppliers({ project, suppliers, onAddSupplier, onAddReceipt, onEditSupp
   )
 }
 
-function SupplierCard({ supplier, onAddReceipt, onEdit, onDelete, t }) {
+function SupplierCard({ supplier, onAddReceipt, onUpdateReceipt, onDeleteReceipt, onEdit, onDelete, t }) {
   const [amount, setAmount] = useState('')
+  const [receiptDate, setReceiptDate] = useState(() => {
+    const today = new Date()
+    return today.toISOString().split('T')[0]
+  })
+  const [receiptNote, setReceiptNote] = useState('')
   const [isReceiptsOpen, setIsReceiptsOpen] = useState(false)
+  const [receiptsPage, setReceiptsPage] = useState(0)
 
-  const latestReceipt = (supplier.receipts || [])[0] || null
+  const [isEditReceiptOpen, setIsEditReceiptOpen] = useState(false)
+  const [editReceiptId, setEditReceiptId] = useState(null)
+  const [editReceiptAmount, setEditReceiptAmount] = useState('')
+  const [editReceiptDate, setEditReceiptDate] = useState(() => {
+    const today = new Date()
+    return today.toISOString().split('T')[0]
+  })
+  const [editReceiptNote, setEditReceiptNote] = useState('')
+
+  const receipts = [...(supplier.receipts || [])]
+  receipts.sort((a, b) => {
+    const ta = new Date(a.createdAt || 0).getTime()
+    const tb = new Date(b.createdAt || 0).getTime()
+    return ta - tb
+  })
+  const latestReceipt = receipts.length ? receipts[receipts.length - 1] : null
   const currentReceiptAmount = latestReceipt ? Number(latestReceipt.amount || 0) : 0
   const totalReceiptsAmount = Number(supplier.totalPaid || 0)
-  const receiptDate = formatShortDate(latestReceipt?.createdAt)
-  const whatsappText = `Date: ${receiptDate}\nCurrent receipt: ${money(currentReceiptAmount)}\nTotal receipts: ${money(totalReceiptsAmount)}`
+  const latestReceiptDate = formatShortDate(latestReceipt?.createdAt)
+  const whatsappText = `Date: ${latestReceiptDate}\nCurrent receipt: ${money(currentReceiptAmount)}\nTotal receipts: ${money(totalReceiptsAmount)}`
   const whatsappUrl = buildWhatsAppUrl(supplier.phone, whatsappText)
+
+  const receiptsPageSize = 10
+  const totalReceiptsPages = Math.max(1, Math.ceil(receipts.length / receiptsPageSize))
+  const safeReceiptsPage = Math.min(Math.max(0, receiptsPage), totalReceiptsPages - 1)
+  const pageReceipts = receipts.slice(
+    safeReceiptsPage * receiptsPageSize,
+    safeReceiptsPage * receiptsPageSize + receiptsPageSize
+  )
 
   return (
     <div className="card">
@@ -918,6 +1383,7 @@ function SupplierCard({ supplier, onAddReceipt, onEdit, onDelete, t }) {
             <button
               className="secondary"
               onClick={() => {
+                setReceiptsPage(0)
                 setIsReceiptsOpen(true)
               }}
             >
@@ -929,29 +1395,51 @@ function SupplierCard({ supplier, onAddReceipt, onEdit, onDelete, t }) {
 
       <hr />
 
-      <div className="row">
-        <div className="col">
-          <label>{t ? t('paidReceiptAmount') : 'Paid receipt amount'}</label>
-          <input
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            placeholder="e.g. 1500"
-            inputMode="decimal"
-          />
+      <div className="col">
+        <div className="row">
+          <div className="col">
+            <label>{t ? t('paidReceiptAmount') : 'Paid receipt amount'}</label>
+            <input
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="e.g. 1500"
+              inputMode="decimal"
+            />
+          </div>
+          <div className="col">
+            <label>{t ? t('receiptDate') : 'Receipt date'}</label>
+            <input
+              type="date"
+              value={receiptDate}
+              onChange={(e) => setReceiptDate(e.target.value)}
+            />
+          </div>
         </div>
-        <button
-          onClick={() => {
-            onAddReceipt(amount)
-            setAmount('')
-          }}
-        >
-          {t ? t('addReceiptBtn') : 'Add receipt'}
-        </button>
+        <div className="row">
+          <div className="col" style={{ flex: 1 }}>
+            <label>{t ? t('note') : 'Note'}</label>
+            <input
+              value={receiptNote}
+              onChange={(e) => setReceiptNote(e.target.value)}
+              placeholder="e.g. Cement delivery"
+            />
+          </div>
+          <button
+            onClick={() => {
+              onAddReceipt(amount, receiptDate, receiptNote)
+              setAmount('')
+              setReceiptDate(new Date().toISOString().split('T')[0])
+              setReceiptNote('')
+            }}
+          >
+            {t ? t('addReceiptBtn') : 'Add receipt'}
+          </button>
+        </div>
       </div>
 
       {(supplier.receipts || []).length > 0 ? (
         <div style={{ marginTop: 10 }} className="muted">
-          {t ? t('latestReceipt') : 'Latest receipt'}: {money(supplier.receipts[0].amount)}
+          {t ? t('latestReceipt') : 'Latest receipt'}: {money((supplier.receipts || [])[((supplier.receipts || []).length || 1) - 1]?.amount)}
         </div>
       ) : (
         <div style={{ marginTop: 10 }} className="muted">
@@ -964,10 +1452,10 @@ function SupplierCard({ supplier, onAddReceipt, onEdit, onDelete, t }) {
           <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 10 }}>
             <button
               className="secondary"
-              disabled={!((supplier.receipts || []).length)}
+              disabled={!((receipts || []).length)}
               onClick={() => {
-                const items = (supplier.receipts || []).map((r) => `${formatShortDate(r.createdAt)} - ${money(r.amount)}`)
-                const total = (supplier.receipts || []).reduce((s, r) => s + Number(r.amount || 0), 0)
+                const items = (receipts || []).map((r) => `${formatShortDate(r.createdAt)} - ${money(r.amount)}`)
+                const total = (receipts || []).reduce((s, r) => s + Number(r.amount || 0), 0)
                 const text = `Partner: ${supplier.name}\nTotal receipts: ${money(total)}\n\n${items.join('\n')}`
                 // Prefer sending to supplier phone if available, otherwise open generic share
                 const url = sanitizeWhatsAppNumber(supplier.phone) ? buildWhatsAppUrl(supplier.phone, text) : buildWhatsAppShareUrl(text)
@@ -978,18 +1466,118 @@ function SupplierCard({ supplier, onAddReceipt, onEdit, onDelete, t }) {
             </button>
           </div>
 
-          {(supplier.receipts || []).length === 0 ? (
+          {(receipts || []).length > receiptsPageSize ? (
+            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+              <button
+                className="secondary"
+                disabled={safeReceiptsPage <= 0}
+                onClick={() => setReceiptsPage((p) => Math.max(0, p - 1))}
+              >
+                {t ? t('previous') : 'Previous'}
+              </button>
+              <div className="muted">
+                {(t ? t('page') : 'Page') + ` ${safeReceiptsPage + 1} / ${totalReceiptsPages}`}
+              </div>
+              <button
+                className="secondary"
+                disabled={safeReceiptsPage >= totalReceiptsPages - 1}
+                onClick={() => setReceiptsPage((p) => Math.min(totalReceiptsPages - 1, p + 1))}
+              >
+                {t ? t('next') : 'Next'}
+              </button>
+            </div>
+          ) : null}
+
+          {(receipts || []).length === 0 ? (
             <div className="muted">{t ? t('noReceiptsYet') : 'No receipts yet.'}</div>
           ) : (
             <div className="list">
-              {(supplier.receipts || []).map((r) => (
+              {pageReceipts.map((r) => (
                 <div key={r.id} className="listItem" style={{ cursor: 'default' }}>
-                  <div style={{ fontWeight: 700 }}>{money(r.amount)}</div>
-                  <div className="muted">{formatShortDate(r.createdAt)}</div>
+                  <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                    <div className="col" style={{ gap: 2 }}>
+                      <div style={{ fontWeight: 700 }}>{money(r.amount)}</div>
+                      <div className="muted">{formatShortDate(r.createdAt)}</div>
+                      {r.note ? <div className="muted">{r.note}</div> : null}
+                    </div>
+                    <div className="row" style={{ justifyContent: 'flex-end' }}>
+                      <button
+                        className="secondary"
+                        onClick={() => {
+                          setEditReceiptId(r.id)
+                          setEditReceiptAmount(String(r.amount ?? ''))
+                          setEditReceiptNote(String(r.note ?? ''))
+                          try {
+                            const d = r.createdAt ? new Date(r.createdAt) : new Date()
+                            setEditReceiptDate(
+                              Number.isNaN(d.getTime()) ? new Date().toISOString().split('T')[0] : d.toISOString().split('T')[0]
+                            )
+                          } catch (e) {
+                            setEditReceiptDate(new Date().toISOString().split('T')[0])
+                          }
+                          setIsEditReceiptOpen(true)
+                        }}
+                        disabled={!onUpdateReceipt}
+                      >
+                        {t ? t('edit') : 'Edit'}
+                      </button>
+
+                      <button
+                        className="secondary"
+                        onClick={() => {
+                          if (!onDeleteReceipt) return
+                          onDeleteReceipt(r.id)
+                        }}
+                        disabled={!onDeleteReceipt}
+                      >
+                        {t ? t('delete') : 'Delete'}
+                      </button>
+                    </div>
+                  </div>
                 </div>
               ))}
             </div>
           )}
+        </Modal>
+      ) : null}
+
+      {isEditReceiptOpen ? (
+        <Modal open={isEditReceiptOpen} title={t ? t('edit') : 'Edit'} onClose={() => setIsEditReceiptOpen(false)}>
+          <div className="col">
+            <label>{t ? t('paidReceiptAmount') : 'Paid receipt amount'}</label>
+            <input
+              value={editReceiptAmount}
+              onChange={(e) => setEditReceiptAmount(e.target.value)}
+              placeholder="e.g. 1500"
+              inputMode="decimal"
+              autoFocus
+            />
+
+            <label>{t ? t('receiptDate') : 'Receipt date'}</label>
+            <input type="date" value={editReceiptDate} onChange={(e) => setEditReceiptDate(e.target.value)} />
+
+            <label>{t ? t('note') : 'Note'}</label>
+            <input
+              value={editReceiptNote}
+              onChange={(e) => setEditReceiptNote(e.target.value)}
+              placeholder="e.g. Cement delivery"
+            />
+
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button className="secondary" onClick={() => setIsEditReceiptOpen(false)}>
+                {t ? t('cancel') : 'Cancel'}
+              </button>
+              <button
+                onClick={() => {
+                  if (!onUpdateReceipt || !editReceiptId) return
+                  onUpdateReceipt(editReceiptId, editReceiptAmount, editReceiptDate, editReceiptNote)
+                  setIsEditReceiptOpen(false)
+                }}
+              >
+                {t ? t('save') : 'Save'}
+              </button>
+            </div>
+          </div>
         </Modal>
       ) : null}
     </div>
@@ -1030,4 +1618,32 @@ function Modal({ open, title, onClose, children }) {
       </div>
     </div>
   )
+}
+
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props)
+    this.state = { hasError: false, error: null }
+  }
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error }
+  }
+
+  componentDidCatch(error, info) {
+    console.error('ErrorBoundary caught', error, info)
+    if (this.props.onError) this.props.onError(error)
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="card error">
+          <div style={{ fontWeight: 700 }}>Application error</div>
+          <div className="muted">{String(this.state.error)}</div>
+        </div>
+      )
+    }
+    return this.props.children
+  }
 }

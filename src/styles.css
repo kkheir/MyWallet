@@ -16,7 +16,47 @@ body {
 .app {
   display: grid;
   grid-template-columns: 280px 1fr;
+  flex: 1;
+  min-height: 0;
+}
+
+.window {
   min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.titlebar {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  background: #374151;
+  border-bottom: 1px solid #4b5563;
+  -webkit-app-region: drag;
+}
+
+.titlebarTitle {
+  font-weight: 700;
+  color: white;
+}
+
+.titlebarControls {
+  display: flex;
+  gap: 8px;
+  -webkit-app-region: no-drag;
+}
+
+.titlebarControls button {
+  height: 28px;
+  padding: 0 10px;
+}
+
+.titlebarControls button.secondary {
+  background: transparent;
+  color: white;
+  border-color: #374151;
 }
 
 .sidebar {
@@ -147,11 +187,14 @@ hr {
   display: grid;
   place-items: center;
   padding: 16px;
+  overflow: auto;
   z-index: 50;
 }
 
 .modal {
   width: min(520px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
   background: white;
   border: 1px solid #e5e7eb;
   border-radius: 10px;
